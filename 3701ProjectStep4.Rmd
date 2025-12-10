@@ -1,0 +1,875 @@
+---
+title: "U.S. State Energy and Climate Data Analysis (1960–2023)"
+author: "Ely Johnson"
+date: "2025-12-8"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Purpose
+
+The purpose of this project is to evaluate how climate variables influence per-capita energy consumption across U.S. states using statistical and machine learning models. This study focuses on both total per-capita energy use and residential per-capita energy use, with climate predictors including seasonal temperatures, heating and cooling degree days, and total annual precipitation.
+
+Multiple modeling approaches—including Generalized Linear Models (GLM), Lasso-regularized GLMs, and tuned Random Forest models—were implemented to quantify these relationships and assess predictive performance. Model diagnostics, cross-validation, and test-set evaluation were used to compare model accuracy, assess overfitting, and identify the most important climate drivers of energy demand.
+
+By combining interpretable regression methods with flexible machine learning approaches, this project aims to determine which climate variables most strongly predict energy consumption and how reliably energy use can be modeled from climate patterns alone.
+
+## Data Sources
+
+This project uses two publicly available datasets collected by U.S. government agencies responsible for national energy and climate monitoring.
+
+### Energy Conspumtion Data
+
+The energy data was collected by the U.S. Energy Information Administration (EIA), the official energy statistics agency of the U.S. Department of Energy. The EIA gathers energy information annually from a combination of state energy utilities, fuel producers, electric power companies, and government reporting systems. These reports track how much energy is produced, sold, and consumed in each state.
+
+The EIA standardizes all reported energy values by converting them into British Thermal Units (BTUs) so that different energy sources (such as electricity, natural gas, petroleum, and coal) can be directly compared. Population estimates are then used to compute per-capita energy consumption, which allows fair comparison of energy use across states of different sizes.
+
+The data used in this project come from the State Energy Data System (SEDS) and cover the years 1960–2023.
+
+  - Download page:
+https://www.eia.gov/state/seds/seds-data-complete.php
+
+  - File used:
+use_all_btu.csv — Full state-level energy consumption data in BTUs (1960–2023)
+
+  - Navigation path on site:
+Consumption → Full Reports & Data Files → All consumption estimates → in Btu (CSV)
+
+### Climate Data
+
+The climate data was collected by the National Centers for Environmental Information (NCEI), part of the National Oceanic and Atmospheric Administration (NOAA). NOAA gathers climate information using thousands of weather stations located across the United States, which record daily temperature and precipitation.
+
+These station measurements are combined and averaged within climate divisions and then aggregated to the state level to create consistent statewide climate summaries. The dataset provides monthly temperature and precipitation values that were later summarized into annual and seasonal measures for this project.
+
+The climate records used in this study span 1895–2025, though only 1960–2023 were used to match the energy dataset.
+
+  - Download directory:
+https://www.ncei.noaa.gov/pub/data/cirs/climdiv/
+
+  - Files used:
+    - climdiv-tmpcst-v1.0.0-20250905.txt — Monthly average temperature by state (°F)
+    - climdiv-pcpnst-v1.0.0-20250905.txt — Monthly total precipitation by state (inches)
+    - state-readme.txt — File format and state code documentation
+
+## Data Wrangling
+
+To prepare the datasets for analysis, both the EIA energy data and the NOAA climate data required substantial cleaning, reshaping, and standardization. All raw data files were first imported into RStudio, and the complete data‐processing code used in this section is provided in Appendix A.
+
+### 1. Importing and Filtering the Energy Data
+
+The State Energy Data System (SEDS) dataset contains many different energy series identified by MSN (Mnemonic Series Name) codes. After importing the full dataset, only the variables relevant to this study were retained. These included:
+
+  - Total per-capita energy consumption
+  - Transportation, commercial, industrial, and residential per-capita energy use
+  - Heating degree days (HDD)
+  - Cooling degree days (CDD)
+
+All other measures were removed to reduce dimensionality and ensure interpretability. MSN codes were recoded into descriptive sector names for clarity (Appendix A, Section A.1).
+
+### 2. Reshaping the Energy Data
+
+The original EIA dataset stored annual values in a wide format, with one column per year. To facilitate time-series analysis and merging with climate data, the dataset was first reshaped into long format, producing one observation per state–year–sector.
+
+It was then reshaped back into a structured wide format, where each row represents a single state–year, with separate columns for each energy sector and for heating and cooling degree days. This resulted in a clean, analytical energy dataset suitable for merging (Appendix A, Section A.2).
+
+### 3. Filtering to the Continental United States
+
+To maintain geographic consistency with the climate data and avoid distortions from outlying regions, the dataset was limited to the 48 contiguous U.S. states. Observations for Washington, D.C., Alaska, Hawaii, and national totals were removed from the analysis (Appendix A, Section A.3).
+
+### 4. Importing the NOAA Climate Data
+
+Monthly temperature and precipitation files from the NOAA NClimDiv dataset were imported using fixed-width formatting. Each record contained:
+
+  - A numeric NOAA state code
+  - Year
+  - Twelve monthly climate values
+
+Nonessential identifier fields (division and element codes) were excluded from later analysis (Appendix A, Sections A.4).
+
+### 5. Reshaping and Cleaning the Climate Data
+
+Both climate datasets were reshaped from wide format (one row per year) into long format (one row per state–year–month). During this process:
+
+  - NOAA missing-value flags (–99.90 for temperature and –9.99 for precipitation) were replaced with NA
+  - Partial data for 2025 was removed
+  - The final year range was restricted to 1960–2023 to match the energy data
+
+This ensured all climate observations were aligned temporally and numerically consistent (Appendix A, Section A.5).
+
+### 6. Converting NOAA State Codes to State Abbreviations
+
+Because NOAA uses numeric state codes while the EIA uses two-letter abbreviations, a manual lookup table was created to map codes 001–048 to the corresponding 48 contiguous U.S. states. This conversion was required to enable accurate merging of the climate and energy datasets (Appendix A, Section A.6).
+
+### 7. Creating Annual Climate Summaries
+
+Monthly climate observations were aggregated into annual values to match the yearly structure of the energy dataset:
+
+  - Average annual temperature was calculated as the mean of the 12 monthly values
+  - Total annual precipitation was calculated as the sum of monthly totals
+
+After these annual summaries were computed for temperature and precipitation, the two datasets were merged into a single annual climate dataset using matching state–year keys. These annual summaries allowed direct year-to-year comparison with energy consumption (Appendix A, Section A.7).
+
+### 8. Constructing Seasonal Temperature Variables
+
+To capture intra-annual climate variation, months were grouped into meteorological seasons:
+
+  - Winter (Dec–Feb)
+  - Spring (Mar–May)
+  - Summer (Jun–Aug)
+  - Fall (Sep–Nov)
+
+Seasonal average temperatures were then calculated for each state and year and reshaped into wide format, producing one seasonal column per observation (Appendix A, Section A.8).
+
+### 9. Combining Climate Components
+
+The temperature and precipitation dataset was merged with the seasonal temperature dataset. This produced a complete annual climate profile for each state and year (Appendix A, Section A.9).
+
+### 10. Merging Energy and Climate Data
+
+Finally, the cleaned energy dataset and the consolidated climate dataset were merged using a state–year key. This merged dataset forms the foundation for all subsequent statistical analysis (Appendix A, Section A.10).
+
+### Structure of Final Data
+
+```{r, echo=FALSE, message=FALSE}
+library(knitr)
+library(kableExtra)
+
+# Create data description table with final variable names
+data_description <- data.frame(
+  Variable = c(
+    "State", "Year", "BTU_Total", "BTU_Transportation",
+    "BTU_Commercial", "BTU_Industrial", "BTU_Residential",
+    "Heating_Degree_Days", "Cooling_Degree_Days",
+    "Avg_Annual_Temp", "Temp_Winter", "Temp_Spring",
+    "Temp_Summer", "Temp_Fall", "Total_Annual_Precip"
+  ),
+  Description = c(
+    "Two-letter postal abbreviation for U.S. states (e.g., MN, TX).",
+    "Year of observation.",
+    "Total energy consumption per capita (million BTUs per person).",
+    "Total energy consumption per capita in the transportation sector (million BTUs per person).",
+    "Total energy consumption per capita in the commercial sector (million BTUs per person).",
+    "Total energy consumption per capita in the industrial sector (million BTUs per person).",
+    "Total energy consumption per capita in the residential sector (million BTUs per person).",
+        "Annual heating degree days (HDD) - the sum of differences between 65°F and the daily mean temperature when below 65°F.",
+    "Annual cooling degree days (CDD) - the sum of differences between the daily mean temperature and 65°F when above 65°F.",
+    "Average annual temperature across all months (°F).",
+    "Mean winter temperature, calculated as the average of December, January, and February (°F).",
+    "Mean spring temperature, calculated as the average of March, April, and May (°F).",
+    "Mean summer temperature, calculated as the average of June, July, and August (°F).",
+    "Mean fall temperature, calculated as the average of September, October, and November (°F).",
+    "Total annual precipitation (inches)."
+  ),
+  Type = c(
+    "Character", "Numeric",
+    "Numeric", "Numeric", "Numeric", "Numeric", "Numeric",
+    "Numeric", "Numeric", "Numeric", "Numeric",
+    "Numeric", "Numeric", "Numeric", "Numeric"
+  )
+)
+
+# Render the table nicely in R Markdown
+kable(data_description, caption = "Description of Variables in Energy and Climate Dataset") %>%
+  kable_styling(full_width = FALSE, position = "center", bootstrap_options = c("striped", "hover"))
+```
+
+## Techniques For Random Forest
+This section focuses specifically on Random Forest methods for modeling per-capita energy consumption across U.S. states. Two response variables were analyzed, total per-capita energy consumption and residential per-capita energy consumption.
+
+Random Forest models were implemented in R, using a consistent set of climate-based predictors and a fixed train–test split to ensure fair comparison across models. Complete implementation code for total energy consumption is provided in Appendix B, using the variables BTU_Total, train_total, and test_total. For residential energy modeling, the corresponding variables BTU_Residential, train_res, and test_res can be substituted, as defined in Appendix A.1.
+
+### 1. Train–Test Data Partitioning
+
+The full dataset was divided into training (70%) and testing (30%) subsets using stratified sampling based on total energy consumption. A fixed random seed was applied to ensure reproducibility. This partitioning strategy allows model parameters to be learned on the training data while reserving the testing data strictly for out-of-sample performance evaluation, preventing optimistic bias in reported results (Appendix B, Section B.1).
+
+### 2. Predictor Variable Selection
+
+All models were trained using the same set of climate-based predictors to ensure comparability across techniques. The final predictor set included:
+
+  - Heating Degree Days
+  - Cooling Degree Days
+  - Average Annual Temperature
+  - Winter Average Temperature
+  - Spring Average Temperature
+  - Summer Average Temperature
+  - Fall Average Temperature
+  - Total Annual Precipitation
+
+These variables capture both annual climate conditions and seasonal variability, allowing the models to account for temperature extremes and moisture-related effects on energy demand (Appendix B, Section B.2).
+
+### 3. Baseline Random Forest Modeling
+
+Random Forest regression was selected as the primary modeling technique for total per-capita energy consumption because exploratory analysis revealed strong nonlinear relationships between energy use and climate variables, particularly temperature. Random Forest models are well suited for this type of problem because they capture both nonlinear effects and interactions among predictors without requiring manual specification.
+
+A baseline Random Forest model was first fit using default parameters to establish a performance reference point. Model accuracy was evaluated on the test set using:
+
+  - Root Mean Squared Error (RMSE)
+  - Mean Absolute Error (MAE)
+  - Coefficient of Determination (R²)
+
+These metrics quantify both absolute prediction error and overall explanatory power (Appendix B, Section B.3).
+
+### 4. Optimization of Number of Trees
+
+To ensure that the Random Forest contained a sufficient number of trees for stable predictions, a sequence of models was trained over a wide range of tree counts. For each model, the test-set RMSE was computed, and the number of trees that minimized RMSE was selected as the optimal forest size. This procedure balances predictive accuracy with computational efficiency.
+
+Figure 1 displays the relationship between the number of trees and test-set RMSE for the total energy model. The curve shows that RMSE stabilizes as the forest grows larger, with a clear minimum at 2000 trees, indicating the optimal forest size. Using this number of trees ensures that model predictions are both reliable and computationally efficient (Appendix B, Section B.4).
+
+```{r echo=FALSE, fig.cap="Figure 1: Test RMSE vs Number of Trees for Random Forest Model"}
+# Load previously saved tree tuning results
+ntree_results <- readRDS("rf_ntree_results_total.rds")
+
+# Plot
+library(ggplot2)
+ggplot(ntree_results, aes(x = num_trees, y = RMSE)) +
+  geom_line(color = "blue") +
+  geom_point(color = "red") +
+  labs(x = "Number of Trees", y = "Test RMSE") +
+  theme_minimal()
+```
+
+### 5. Hyperparameter Tuning via Cross-Validation
+
+After selecting the optimal number of trees, the Random Forest model was further refined using 5-fold cross-validation. The following hyperparameters were tuned:
+
+  - mtry: Number of predictors considered at each split
+  - splitrule: Criterion for selecting split points
+  - min.node.size: Minimum observations in terminal nodes
+
+A full tuning grid was evaluated to identify the parameter combination that minimized cross-validated prediction error. This procedure improves generalization by preventing overfitting while maintaining strong predictive performance. Figure 2 displays the cross-validated results, indicating that the optimal parameters for modeling total energy consumption were mtry = 8, splitrule = extratrees, and min.node.size = 1 (Appendix B, Section B.5).
+
+```{r echo=FALSE, fig.cap="Figure 2: Cross-Validated Performance Across Hyperparameter Combinations"}
+
+# Load the saved tuned model
+rf_tuned_ranger <- readRDS("rf_tuned_ranger_total.rds")
+
+# Plot the results
+plot(rf_tuned_ranger)
+```
+
+## Techniques for Generalized Linear Models (Residential Energy Consumption)
+
+This portion of the analysis applies linear modeling techniques to investigate how climate variables influence residential per-capita energy consumption across U.S. states. Two related approaches were used: a Basic Gaussian Generalized Linear Model (GLM) and a Lasso-regularized GLM. These models provide an interpretable baseline for comparison with the more flexible Random Forest methods used elsewhere in the project. All implementation code for these methods is provided in Appendix C.
+
+### 1. Train–Test Data Partitioning and Standardization
+
+The residential energy dataset was divided into training (70%) and testing (30%) subsets using the same fixed random seed and sampling procedure used in the Random Forest analysis to ensure consistency across modeling techniques. This guaranteed that all models were evaluated on the exact same observations.
+
+Because GLM-based models are sensitive to predictor scale, all climate predictor variables were standardized using only the training data. Each predictor was centered by subtracting its training-set mean and scaled by its training-set standard deviation. These same centering and scaling parameters were then applied to the test set to avoid data leakage. Standardization ensures that all predictors are placed on a common scale, allowing fair coefficient estimation and proper application of Lasso regularization (Appendix C, Section C.1).
+
+### 2. Baseline Generalized Linear Model (GLM)
+
+A Gaussian Generalized Linear Model was fit to the standardized training data to estimate the linear relationship between climate variables and residential energy consumption. This model serves as a transparent statistical baseline, allowing direct interpretation of the direction and relative strength of each predictor’s effect (Appendix C, Section C.2).
+
+### 3. Lasso-Regularized Generalized Linear Model
+
+To improve upon the baseline GLM and reduce the risk of overfitting, a Lasso-regularized regression model was applied to the standardized residential energy data. Lasso regression introduces an L1 penalty on the regression coefficients, which shrinks weaker coefficients toward zero and performs automatic variable selection by retaining only the most influential predictors.
+
+The optimal regularization parameter \lambda was selected using 5-fold cross-validation on the training set. This procedure identifies the value of \lambda that minimizes cross-validated prediction error, thereby balancing model complexity and generalization performance. Using the selected \lambda, predictions were generated for the test set, and model performance was evaluated using R², RMSE, and MAE.
+
+Because the glmnet algorithm requires predictors to be supplied in matrix form, the standardized training and testing predictors were converted from data frames into numeric matrices prior to model fitting (Appendix C, Section C.3).
+
+## Model Validity
+
+### Random Forest Total Energy
+
+```{r echo=FALSE, fig.cap="Figure 3. Residuals vs Predicted Values for Total Per-Capita Energy Consumption"}
+residuals_plot_total <- readRDS("rf_residuals_plot_total.rds")
+residuals_plot_total
+```
+
+```{r echo=FALSE, fig.cap="Figure 4. Predicted vs Actual Values for Total Per-Capita Energy Consumption"}
+predicted_plot_total <- readRDS("rf_pred_vs_actual_plot_total.rds")
+predicted_plot_total
+```
+
+The residuals versus predicted plot (Figure 3) indicates that most residuals are centered around zero, suggesting that the tuned Random Forest model is generally unbiased for total per-capita energy consumption. However, the spread of residuals is not constant across the prediction range, providing evidence of heteroskedasticity. Residuals are relatively tight at low predicted values but become increasingly dispersed in the mid-range, indicating greater prediction uncertainty for moderate consumption levels. At the highest predicted values, some extreme observations are underpredicted, reflected by larger negative residuals.
+
+The predicted versus actual plot (Figure 4) shows a strong overall linear relationship between observed and predicted values, with most points clustering near the 1:1 reference line. Nevertheless, a pattern of overprediction at lower values and underprediction at higher values is evident. This suggests that while the Random Forest model captures overall trends in total energy consumption well, it struggles to fully represent variability at the upper end of the distribution.
+
+### Random Forest Residential Energy
+
+```{r echo=FALSE, fig.cap="Figure 5. Residuals vs Predicted Values for Residential Per-Capita Energy Consumption"}
+residuals_plot_res <- readRDS("rf_residuals_plot_res.rds")
+residuals_plot_res
+```
+
+```{r echo=FALSE, fig.cap="Figure 6. Predicted vs Actual Values for Residential Per-Capita Energy Consumption"}
+predicted_plot_res <- readRDS("rf_pred_vs_actual_plot_res.rds")
+predicted_plot_res
+```
+
+For residential per-capita energy consumption, the residuals versus predicted plot (Figure 5) also shows residuals centered near zero, indicating no strong global bias. However, the residual variance increases with larger predicted values, again suggesting heteroskedasticity. Lower and mid-range predictions exhibit relatively small errors, while higher predicted values display wider dispersion, indicating reduced reliability in this range.
+
+The predicted versus actual plot (Figure 6) demonstrates that the model performs well for low to moderate residential energy consumption, as points closely track the 1:1 line. At higher values, however, many observations fall below the reference line, revealing a tendency toward systematic underprediction of high residential energy usage. This pattern suggests that while the model generalizes well for typical residential consumption levels, it has difficulty accurately predicting extreme high-use cases.
+
+## Results (Total Energy Consumption)
+
+```{r echo=FALSE}
+results_total <- readRDS("rf_model_comparison_total.rds")
+
+results_total %>%
+  kable(
+    format = "html",
+    caption = "Table 1. Random Forest Model Comparison for Total Energy Per Capita"
+  ) %>%
+  kable_styling(full_width = FALSE,
+                bootstrap_options = c("striped", "hover"))
+```
+
+Table 1 compares the performance of three Random Forest models for predicting total per-capita energy consumption across U.S. states. The Default RF model, using ranger’s default parameters, achieved an R² of 0.617 with an RMSE of 76.64 and an MAE of 54.14.
+
+Increasing the number of trees to 2000 (RF with Optimal Trees) produced very similar performance (R² = 0.616, RMSE = 76.77, MAE = 54.12), indicating that simply adding more trees without tuning other hyperparameters does not substantially improve predictive accuracy.
+
+The fully Tuned Ranger model, optimized via 5-fold cross-validation over mtry, splitrule, and min.node.size, achieved the best performance with an R² of 0.631, RMSE of 75.24, and MAE of 52.97. This demonstrates that hyperparameter tuning provides meaningful improvements in predictive performance, capturing more of the variability in total energy use while slightly reducing average prediction errors.
+
+```{r echo=FALSE, fig.cap="Figure 7. Permutation-based Variable Importance from the Tuned Ranger Random Forest for Total Energy Consumption"}
+
+importance_df <- readRDS("importance_df_total.rds")
+
+ggplot(importance_df, aes(x = reorder(Predictor, Importance), y = Importance)) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  labs(title = "Permutation Importance (Ranger Random Forest)",
+       x = "Predictor",
+       y = "Importance") +
+  theme_minimal()
+```
+
+To understand which predictors contributed most to the model’s performance, Figure 7 displays the permutation-based variable importance from the Tuned Ranger model. This highlights which predictors contributed most to explaining variation in total per-capita energy consumption. Total Annual Precipitation emerged as the strongest predictor, followed by Heating Degree Days, Cooling Degree Days, and Average Annual Temperature, indicating that both temperature-driven demands and precipitation patterns strongly influence BTU_Total. The four seasonal temperatures (Spring, Summer, Fall, Winter) also played a role, though with lower importance scores. Interestingly, the high importance of precipitation suggests that moisture-related factors may impact energy consumption as much as temperature-driven heating and cooling requirements.
+
+## Results (Residential Energy Consumption)
+
+```{r echo=FALSE}
+results_res <- readRDS("rf_model_comparison_res.rds")
+
+results_res %>%
+  kable(
+    format = "html",
+    caption = "Table 2. Random Forest Model Comparison for Residential Energy Per Capita"
+  ) %>%
+  kable_styling(full_width = FALSE,
+                bootstrap_options = c("striped", "hover"))
+```
+
+Table 2 compares the performance of three models for predicting residential per-capita energy consumption across U.S. states. The baseline GLM achieved an R² of 0.300, with an RMSE of 10.19 and an MAE of 8.11. The Lasso GLM produced nearly identical performance (R² = 0.299, RMSE = 10.19, MAE = 8.11), indicating that coefficient regularization alone did not substantially improve predictive accuracy for the residential sector.
+
+The Tuned Random Forest model clearly outperformed both linear approaches, achieving the highest explanatory power and lowest prediction error (R² = 0.410, RMSE = 9.35, MAE = 7.33). This represents a meaningful improvement in both variance explained and average prediction accuracy, demonstrating the advantage of nonlinear, tree-based methods for modeling residential energy use, which is strongly influenced by complex temperature effects and seasonal demand patterns.
+
+```{r echo=FALSE, fig.cap="Figure 8. Permutation-based Variable Importance from the Tuned Ranger Random Forest for Residential Energy Consumption"}
+
+importance_df <- readRDS("importance_df_res.rds")
+
+ggplot(importance_df, aes(x = reorder(Predictor, Importance), y = Importance)) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  labs(title = "Permutation Importance (Ranger Random Forest)",
+       x = "Predictor",
+       y = "Importance") +
+  theme_minimal()
+```
+
+
+To understand which predictors contributed most to the model’s performance, Figure 8 displays the permutation-based variable importance from the Tuned Ranger model. This highlights which climate variables most strongly influenced residential per-capita energy consumption. Heating Degree Days emerged as the most influential predictor, followed by Cooling Degree Days, Winter and Summer temperatures, and Total Annual Precipitation. Average Annual Temperature, Fall, and Spring temperatures also contributed, though their impact was comparatively smaller. These results indicate that residential energy use is primarily driven by temperature-related factors, with heating and cooling demands exerting the largest influence.
+
+## Conclusion
+
+This analysis examined how climate variables relate to per-capita energy consumption across U.S. states, focusing on both total and residential energy use. Using Random Forest models, we were able to capture nonlinear relationships and interactions that linear models could not fully accommodate.
+
+For total energy consumption, the Tuned Ranger Random Forest achieved the best predictive performance, with an R² of 0.631. Variable importance analysis revealed that Total Annual Precipitation, Heating Degree Days, Cooling Degree Days, and Average Annual Temperature were the strongest drivers of variation, highlighting the combined influence of both temperature extremes and moisture patterns on overall energy demand.
+
+For residential energy consumption, the Tuned Random Forest outperformed both GLM and Lasso GLM models (R² = 0.410), demonstrating the benefit of flexible, tree-based methods for capturing seasonal and nonlinear effects. Heating and Cooling Degree Days, along with seasonal temperatures, were the most important predictors, confirming that residential energy use is primarily driven by temperature-dependent heating and cooling demands, with precipitation playing a secondary role.
+
+Overall, these results underscore the importance of climate variability in shaping energy consumption patterns. The findings suggest that both policymakers and energy planners should consider seasonal and regional climate differences when designing energy efficiency programs or forecasting future demand. Additionally, the superior performance of Random Forest models indicates that accounting for nonlinearities and interactions among climate predictors is critical for accurate modeling of per-capita energy use.
+
+## Required Libraries
+
+```{r eval=FALSE}
+# Data manipulation and visualization
+library(tidyverse)   # Provides dplyr, ggplot2, tibble, and other tools for data wrangling and plotting
+
+# Modeling
+library(caret)       # Functions for data splitting, training models, and resampling
+library(ranger)      # Fast implementation of Random Forests
+library(glmnet)      # Lasso and Elastic Net regression models
+
+# Evaluation
+library(Metrics)     # Functions to calculate RMSE, MAE, and other model performance metrics
+
+# Reporting
+library(knitr)       # Rendering tables and code chunks in R Markdown
+library(kableExtra)  # Styling tables created with knitr::kable
+```
+
+## Appendix A (Data Wrangling)
+
+### A.1 (Importing and Filtering The Energy Data)
+
+```{r eval=FALSE}
+# Load the full EIA dataset (in Btu)
+btu <- read_csv("use_all_btu.csv")
+
+# Filter to include per-capita energy and degree day variables
+btu_selected <- btu %>%
+  filter(MSN %in% c("TETPB", "TEAPB", "TECPB", "TEIPB",
+                    "TERPB", "ZWHDP", "ZWCDP")) %>%
+  mutate(MSN = factor(MSN,
+                      levels = c("TETPB", "TEAPB", "TECPB",
+                                 "TEIPB", "TERPB", "ZWHDP",
+                                 "ZWCDP"),
+                      labels = c("Total", "Transportation",
+                                 "Commercial", "Industrial",
+                                 "Residential",
+                                 "Heating_Degree_Days",
+                                 "Cooling_Degree_Days")))
+```
+
+### A.2 (Reshaping the Energy Data)
+
+```{r eval=FALSE}
+# Reshape from wide (years as columns) to long (one row per year)
+btu_long <- btu_selected %>%
+  pivot_longer(
+    cols = matches("^[0-9]{4}$"),  # Select all columns that are years
+    names_to = "Year",
+    values_to = "PerCapita_BTU"
+  ) %>%
+  mutate(
+    Year = as.numeric(Year),
+    PerCapita_BTU = as.numeric(PerCapita_BTU)
+  )
+
+# Convert back to wide format (one row per state-year)
+btu_wide <- btu_long %>%
+  pivot_wider(
+    names_from = MSN,
+    values_from = PerCapita_BTU,
+    names_prefix = "BTU_"
+  ) %>%
+  rename(
+    Heating_Degree_Days = BTU_Heating_Degree_Days,
+    Cooling_Degree_Days = BTU_Cooling_Degree_Days
+  )
+```
+
+### A.3 (Filtering to the Continental United States)
+
+```{r eval=FALSE}
+# Remove non-continental regions: DC, US, Hawaii, Alaska
+btu_wide <- btu_wide %>%
+  filter(!State %in% c("DC", "US", "HI", "AK"))
+```
+
+### A.4 (Importing the NOAA Climate Data)
+
+```{r eval=FALSE}
+# Read fixed-width file for temperature data
+# Columns = State_Code | Division | Element | Year | Jan | Feb | ... | Dec
+# Each month occupies 7 characters
+temp <- read_fwf(
+  "climdiv-tmpcst-v1.0.0-20250905.txt",
+  fwf_widths(
+    c(3, 1, 2, 4, rep(7, 12)), # Column widths
+    col_names = c("State_Code", "Division", "Element", "Year",
+                  month.abb)
+  ),
+  col_types = cols(.default = "c") # Read all columns as character initially
+)
+
+# Read fixed-width file for precipitation data
+prec <- read_fwf(
+  "climdiv-pcpnst-v1.0.0-20250905.txt",
+  fwf_widths(
+    c(3, 1, 2, 4, rep(7, 12)),
+    col_names = c("State_Code", "Division", "Element", "Year",
+                  month.abb)
+  ),
+  col_types = cols(.default = "c")
+)
+```
+
+### A.5 (Reshaping and Cleaning the Climate Data)
+
+```{r eval=FALSE}
+# Temperature data: wide → long
+temp_long <- temp %>%
+  pivot_longer(
+    cols = Jan:Dec, # Convert monthly columns into one column
+    names_to = "Month",
+    values_to = "Temp"
+    ) %>%
+  mutate(
+    Temp = as.numeric(Temp),
+    Temp = ifelse(Temp == -99.90, NA, Temp)
+  )
+
+# Filter to match energy data years (1960–2023)
+temp_long <- temp_long %>%
+  filter(Year >= 1960 & Year <= 2023)
+
+# Precipitation data: wide → long
+prec_long <- prec %>%
+  pivot_longer(
+    cols = Jan:Dec, # Convert monthly columns into one column
+    names_to = "Month",
+    values_to = "Precipitation"
+    ) %>%
+  mutate(
+    Precipitation = as.numeric(Precipitation),
+    Precipitation = ifelse(Precipitation == -9.99, NA, Precipitation)
+  )
+
+# Filter to match energy data years (1960–2023)
+prec_long <- prec_long %>%
+  filter(Year >= 1960 & Year <= 2023)
+```
+
+### A.6 (Converting NOAA State Codes to State Abbreviations)
+
+```{r eval=FALSE}
+# Create a manual lookup table that maps NOAA numeric state codes (001–048) 
+# to standard two-letter state abbreviations for the 48 continental states.
+manual_lookup <- tibble(
+  State_Code = c(
+    "001","002","003","004","005","006","007","008","009",
+    "010","011","012","013","014","015","016","017","018",
+    "019","020","021","022","023","024","025","026","027",
+    "028","029","030","031","032","033","034","035","036",
+    "037","038","039","040","041","042","043","044","045",
+    "046","047","048"
+  ),
+  State = c(
+    "AL","AZ","AR","CA","CO","CT","DE","FL","GA","ID",
+    "IL","IN","IA","KS","KY","LA","ME","MD","MA","MI",
+    "MN","MS","MO","MT","NE","NV","NH","NJ","NM","NY",
+    "NC","ND","OH","OK","OR","PA","RI","SC","SD","TN",
+    "TX","UT","VT","VA","WA","WV","WI","WY"
+  )
+)
+
+# Filter temperature data to only include continental states (001–048)
+temp_long_filtered <- temp_long %>%
+  filter(as.numeric(State_Code) >= 1 & as.numeric(State_Code) <= 48)
+
+# Replace numeric codes with standard state abbreviations by joining with lookup table
+temp_long_filtered <- temp_long_filtered %>%
+  left_join(manual_lookup, by = "State_Code") %>%
+  select(-State_Code)
+
+# Filter precipitation data to only include continental states (001–048)
+prec_long_filtered <- prec_long %>%
+  filter(as.numeric(State_Code) >= 1 & as.numeric(State_Code) <= 48)
+
+# Replace numeric codes with standard state abbreviations by joining with lookup table
+prec_long_filtered <- prec_long_filtered %>%
+  left_join(manual_lookup, by = "State_Code") %>%
+  select(-State_Code)
+```
+
+### A.7 (Creating Annual Climate Summaries)
+
+```{r eval=FALSE}
+# Compute average annual temperature
+temp_annual <- temp_long_filtered %>%
+  group_by(State, Year) %>%
+  summarise(
+    Avg_Annual_Temp = mean(Temp, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Compute total annual precipitation
+prec_annual <- prec_long_filtered %>%
+  group_by(State, Year) %>%
+  summarise(
+    Total_Annual_Precip = sum(Precipitation, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Merge temperature and precipitation summaries into one dataset
+climate_annual <- left_join(temp_annual, prec_annual, by = c("State", "Year"))
+```
+
+### A.8 (Constructing Seasonal Temperature Variables)
+
+```{r eval=FALSE}
+# Assign each month to its meteorological season
+temp_seasonal <- temp_long_filtered %>%
+  mutate(
+    Season = case_when(
+      Month %in% c("Dec", "Jan", "Feb") ~ "Winter",
+      Month %in% c("Mar", "Apr", "May") ~ "Spring",
+      Month %in% c("Jun", "Jul", "Aug") ~ "Summer",
+      Month %in% c("Sep", "Oct", "Nov") ~ "Fall",
+    )
+  )
+
+# Group data by state, year, and season to compute average temperature
+temp_seasonal <- temp_seasonal %>%
+  group_by(State, Year, Season) %>%
+  summarise(
+    Avg_Temp = mean(Temp, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Pivot data to wide format: one column per season
+temp_seasonal_wide <- temp_seasonal %>%
+  pivot_wider(
+    names_from = Season,
+    values_from = Avg_Temp,
+    names_prefix = "Temp_"
+  )
+```
+
+### A.9 (Combining Climate Components)
+
+```{r eval=FALSE}
+# Combine annual temperature and precipitation with seasonal temperature data
+climate_full <- climate_annual %>%
+  left_join(temp_seasonal_wide, by = c("State", "Year"))
+```
+
+### A.10 (Merging Energy and Climate Data)
+
+```{r eval=FALSE}
+# Covert Year to numeric to match across datasets
+climate_full <- climate_full %>%
+  mutate(Year = as.numeric(Year))
+
+# Merge datasets by State and Year
+final_data <- left_join(btu_wide, climate_full, by = c("State", "Year"))
+
+# Select key variables for analysis
+final_data <- final_data %>%
+  select(State, Year, BTU_Total, BTU_Transportation,
+         BTU_Commercial, BTU_Industrial, BTU_Residential,
+         Heating_Degree_Days, Cooling_Degree_Days,
+         Avg_Annual_Temp, Temp_Winter, Temp_Spring,
+         Temp_Summer, Temp_Fall, Total_Annual_Precip)
+```
+
+## Appendix B (Techniques For Random Forest)
+
+### B.1 (Train–Test Data Partitioning)
+
+```{r eval=FALSE}
+# Load dataset
+df <- final_data
+
+# Set seed for reproducibility
+set.seed(123)
+
+# Split data into training (70%) and testing (30%) sets
+train_index <- createDataPartition(df$BTU_Total, p = 0.7, list = FALSE)
+train <- df[train_index, ]
+test  <- df[-train_index, ]
+```
+
+### B.2 (Predictor Variable Selection)
+
+```{r eval=FALSE}
+# Define predictor variables for modeling
+predictors <- c("Heating_Degree_Days", "Cooling_Degree_Days",
+                "Avg_Annual_Temp", "Temp_Winter",
+                "Temp_Spring", "Temp_Summer", "Temp_Fall",
+                "Total_Annual_Precip")
+
+# Keep only predictors and target for total energy
+train_total <- train[, c(predictors, "BTU_Total")]
+test_total  <- test[, c(predictors, "BTU_Total")]
+
+# Keep only predictors and target for residential energy
+train_res <- train[, c(predictors, "BTU_Residential")]
+test_res  <- test[, c(predictors, "BTU_Residential")]
+```
+
+### B.3 (Baseline Random Forest Modeling)
+
+```{r eval=FALSE}
+# Fit the default Random Forest model using ranger
+rf_default <- ranger(
+  formula = BTU_Total ~ ., 
+  data = train_total,
+  importance = "permutation"
+)
+
+# Predict on the test set
+rf_pred <- predict(rf_default, data = test_total)$predictions
+
+# Compute evaluation metrics on the test set
+rf_rmse <- rmse(test_total$BTU_Total, rf_pred)
+rf_mae  <- mae(test_total$BTU_Total, rf_pred)
+rf_r2   <- cor(test_total$BTU_Total, rf_pred)^2
+```
+
+### B.4 (Optimization of Number of Trees)
+
+```{r eval=FALSE}
+# Define a range of tree counts to test
+tree_values <- seq(250, 3000, by = 250)
+
+# Empty vector to store RMSE values for each tree count
+rmse_test <- numeric(length(tree_values))
+
+# Loop through each tree count and evaluate model performance
+for (i in seq_along(tree_values)) {
+  
+  # Train a Random Forest model with the current number of trees
+  rf_model <- ranger(
+    formula = BTU_Total ~ ., 
+    data = train_total,
+    num.trees = tree_values[i],
+    importance = "permutation"
+  )
+  
+  # Make predictions on the test set
+  pred <- predict(rf_model, data = test_total)$predictions
+  
+  # Compute and store RMSE for the current model
+  rmse_test[i] <- rmse(test_total$BTU_Total, pred)
+}
+
+# Combine results into a data frame for analysis
+ntree_results <- data.frame(
+  num_trees = tree_values,
+  RMSE = rmse_test
+)
+
+best_row <- ntree_results %>%
+  filter(RMSE == min(RMSE))
+
+# Fit Random Forest model using the optimal number of trees
+rf_optimal <- ranger(
+  formula = BTU_Total ~ ., 
+  data = train_total,
+  num.trees = best_row$num_trees,
+  importance = "permutation"
+)
+
+# Predict on the test set
+rf_pred <- predict(rf_optimal, data = test_total)$predictions
+
+# Calculate performance metrics on the test set
+rf_rmse <- rmse(test_total$BTU_Total, rf_pred)
+rf_mae  <- mae(test_total$BTU_Total, rf_pred)
+rf_r2   <- cor(test_total$BTU_Total, rf_pred)^2
+```
+
+### B.5 (Hyperparameter Tuning via Cross-Validation)
+
+```{r eval=FALSE}
+# 5-fold cross-validation
+train_control <- trainControl(
+  method = "cv",
+  number = 5,
+  verboseIter = FALSE
+)
+
+# Hyperparameter grid
+tune_grid <- expand.grid(
+  mtry = c(4, 6, 8),
+  splitrule = c("variance", "extratrees"),
+  min.node.size = c(1, 5, 10)
+)
+
+# Train the ranger Random Forest
+rf_tuned_ranger <- train(
+  x = train_total[, predictors],
+  y = train_total$BTU_Total,
+  method = "ranger",
+  trControl = train_control,
+  tuneGrid = tune_grid,
+  num.trees = best_row$num_trees,
+  importance = "permutation"
+)
+
+# Test set predictions
+rf_pred <- predict(rf_tuned_ranger, newdata = test_total[, predictors])
+rf_rmse <- rmse(test_total$BTU_Total, rf_pred)
+rf_mae  <- mae(test_total$BTU_Total, rf_pred)
+rf_r2   <- cor(test_total$BTU_Total, rf_pred)^2
+```
+
+## Appendix C (Techniques For Generalized Linear Models)
+
+### C.1 (Train–Test Data Partitioning and Standardization)
+
+```{r eval=FALSE}
+# Extract predictors only
+train_pred <- train_res[, predictors, drop = FALSE]
+test_pred  <- test_res[, predictors, drop = FALSE]
+
+# Scale training predictors
+train_scaled <- as.data.frame(scale(train_pred))
+
+# Extract numeric vectors for center and scale
+train_center <- colMeans(train_pred)
+train_scale  <- apply(train_pred, 2, sd)
+
+# Scale test predictors using training parameters
+test_scaled <- as.data.frame(scale(
+  test_pred,
+  center = train_center,
+  scale  = train_scale
+))
+
+# Combine scaled predictors with response
+glm_train_scaled <- cbind(train_scaled, BTU_Residential = train$BTU_Residential)
+glm_test_scaled  <- cbind(test_scaled,  BTU_Residential = test$BTU_Residential)
+```
+
+### C.2 (Baseline Generalized Linear Model (GLM))
+
+```{r eval=FALSE}
+# Fit GLM (linear regression) model to the scaled residential energy data
+glm_model <- glm(
+  BTU_Residential ~ .,
+  data = glm_train_scaled,
+  family = gaussian()
+)
+
+# Predict on test set
+glm_pred <- predict(glm_model, newdata = glm_test_scaled)
+
+# Calculate performance metrics
+glm_rmse <- rmse(glm_test_scaled$BTU_Residential, glm_pred)
+glm_mae  <- mae(glm_test_scaled$BTU_Residential, glm_pred)
+glm_r2   <- cor(glm_test_scaled$BTU_Residential, glm_pred)^2
+```
+
+### C.3 (Lasso-Regularized Generalized Linear Model)
+
+```{r eval=FALSE}
+# Convert predictors to matrix format
+x_train <- as.matrix(glm_train_scaled[, predictors])
+x_test  <- as.matrix(glm_test_scaled[, predictors])
+
+# Extract response variable as numeric vector
+y_train <- glm_train_scaled$BTU_Residential
+y_test  <- glm_test_scaled$BTU_Residential
+
+# Perform cross-validated Lasso regression
+lasso_cv <- cv.glmnet(
+  x_train, y_train,
+  alpha = 1, # Lasso penalty (alpha = 0 would be Ridge)
+  standardize = FALSE, # Data already scaled
+  nfolds = 5
+)
+
+# Best lambda
+best_lambda <- lasso_cv$lambda.min
+
+# Predictions on test set
+lasso_pred <- predict(lasso_cv, s = best_lambda, newx = x_test)
+
+# Performance metrics
+lasso_rmse <- rmse(y_test, lasso_pred)
+lasso_mae  <- mae(y_test, lasso_pred)
+lasso_r2   <- cor(y_test, lasso_pred)^2
+```
